@@ -48,7 +48,7 @@ jobs:
           xcrun lipo packages/XHSNative-*.dylib -verify_arch arm64
 
       - name: Test
-        run: tests/run-tests.sh
+        run: bash  tests/run-tests.sh
 
       - name: Build deb
         run: |
