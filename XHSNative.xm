@@ -165,6 +165,11 @@
     UIView *legacy = [self customtabBar];
     if (legacy.alpha > 0 && [XHSNativeHelper tabNamed:@"index"]) legacy.alpha = 0;
     if (XHSNativeConfig.shared.tabsDirty && !self.isTabBarHidden) [XHSNativeHelper rebuildTabs];
+    // 官方 Duo 配置会把市集/发布写回底栏，插件设置优先：发现被写回就重新排
+    if (!self.isTabBarHidden && [XHSNativeHelper tabNamed:@"index"]) {
+        BOOL marketBack = [XHSNativeConfig.shared isTabHidden:@"shopping"] && [XHSNativeHelper tabNamed:@"shopping"];
+        if (marketBack) [XHSNativeHelper rebuildTabs];
+    }
 }
 
 - (void)setSelectedIndex:(NSUInteger)index {
@@ -557,6 +562,15 @@
 - (void)viewDidLayoutSubviews {
     %orig;
     [XHSNativeHelper layoutChatPage:self];
+}
+%end
+
+// 聊天页类名对不上时兜底：类名带 Chat 的页面都尝试垫玻璃
+%hook UIViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    NSString *name = NSStringFromClass(self.class);
+    if ([name containsString:@"Chat"] && ![name containsString:@"ChatBar"]) [XHSNativeHelper layoutChatPage:self];
 }
 %end
 

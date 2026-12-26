@@ -1158,7 +1158,8 @@ static void collectChatBars(UIView *root, UIView *pageView, UIView **top, UIView
     }
     if (bottom && bottom.subviews.count) {
         [self clearBackground:bottom];
-        for (UIView *sub in bottom.subviews) [self clearBackground:sub];
+        NSMutableArray *stack = [bottom.subviews mutableCopy];
+        while (stack.count) { UIView *v = stack.lastObject; [stack removeLastObject]; [self clearBackground:v]; [stack addObjectsFromArray:v.subviews]; }
         [self plateOn:bottom key:&kChatBottomGlassKey below:bottom.subviews.firstObject frame:CGRectInset(bottom.bounds, 8, 4) bar:kXHSNativeBarComment];
     }
 }
