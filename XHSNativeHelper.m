@@ -391,7 +391,10 @@ static NSArray<NSArray *> *glassBars(void) {
     if (!tabs.count || ![self supportsGlass]) return tabs;
     XHSNativeConfig *config = XHSNativeConfig.shared;
     NSMutableArray<UITab *> *kept = [NSMutableArray arrayWithCapacity:tabs.count];
+    BOOL hidePublish = [config isOn:kXHSNativeHidePublish];
+    BOOL swapped = config.isPublishSwapped;
     for (UITab *tab in tabs) {
+        if (swapped && hidePublish && [tab isKindOfClass:UISearchTab.class]) continue;
         NSString *name = [self nameForTab:tab];
         if (name.length && [config isTabHidden:name]) continue;
         [kept addObject:tab];
@@ -457,7 +460,9 @@ static NSArray<NSArray *> *glassBars(void) {
         [tabs addObject:tab];
     }
     BOOL swapped = config.isPublishSwapped;
-    if ([config boolForKey:kXHSNativeSearchTab] || swapped) {
+    BOOL hidePublish = [config isOn:kXHSNativeHidePublish];
+    BOOL showRightSlot = swapped ? !hidePublish : [config boolForKey:kXHSNativeSearchTab];
+    if (showRightSlot) {
         // 系统的搜索标签会自己单独排在右边。它不切页面，点了直接开小红书的搜索，见 shouldSelectTab。
         // 交换搜索与发布时，这一格换成发布
         if (!config.searchPage) config.searchPage = [UIViewController new];
@@ -613,7 +618,7 @@ static char kBarEdgeKey, kSoftEdgeKey, kPublishKey, kSegmentGlassKey, kChannelTi
 // 发布是不是在底栏：用户对调了，或者是折叠屏。折叠屏上小红书自己接管系统底栏，带发布、不带搜索
 + (BOOL)isPublishInTabBar {
     XYTabbarController *controller = XHSNativeConfig.shared.tabBarController;
-    return XHSNativeConfig.shared.isPublishSwapped || ([controller respondsToSelector:@selector(useLiquidGlass)] && [controller useLiquidGlass]);
+    return XHSNativeConfig.shared.isPublishSwapped || [XHSNativeConfig.shared isOn:kXHSNativeHidePublish] || ([controller respondsToSelector:@selector(useLiquidGlass)] && [controller useLiquidGlass]);
 }
 
 + (void)layoutHomeBar:(XYMHomeNaviBar *)bar {
@@ -1191,8 +1196,9 @@ static void darken(UIView *glass) {
     [rows addObject:switchRow(@"滚动时收起", [config boolForKey:kXHSNativeMinimize], [@"pref." stringByAppendingString:kXHSNativeMinimize])];
     [rows addObject:switchRow(@"显示底栏文字", config.isTabTitleShown, [@"pref." stringByAppendingString:kXHSNativeTabTitles])];
     [rows addObject:switchRow(@"交换搜索与发布", config.isPublishSwapped, [@"pref." stringByAppendingString:kXHSNativeSwapPublish])];
+    [rows addObject:switchRow(@"隐藏发布按钮", [config isOn:kXHSNativeHidePublish], [@"pref." stringByAppendingString:kXHSNativeHidePublish])];
     [rows addObject:gap(8)];
-    [rows addObject:row(@"label", rowTitle(@"交换后，发布在底栏右侧，搜索回到首页顶栏。"), @"tabs.note")];
+    [rows addObject:row(@"label", rowTitle(@"交换后，发布在底栏右侧，搜索回到首页顶栏；同时开启隐藏发布按钮可彻底隐藏发布并保留顶栏搜索。"), @"tabs.note")];
     [rows addObject:gap(24)];
 
     [rows addObject:row(@"label", rowTitle(@"首页频道"), @"channels.heading")];
