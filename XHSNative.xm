@@ -168,7 +168,7 @@
 // 兜底：若小红书仍直接调用 setTabs: / setTabs:animated:，同步按插件设置过滤与重排
 - (void)setTabs:(NSArray<UITab *> *)tabs animated:(BOOL)animated {
     if (XHSNativeConfig.shared.rebuilding) return %orig;
-    %orig([XHSNativeHelper filterTabs:tabs]);
+    %orig([XHSNativeHelper filterTabs:tabs], animated);
 }
 
 - (void)setTabs:(NSArray<UITab *> *)tabs {
