@@ -10,8 +10,6 @@
 
 NSString *const kXHSNativeSearchTab = @"XHSNative.searchTab";
 NSString *const kXHSNativeSwapPublish = @"XHSNative.swapPublish";
-NSString *const kXHSNativeHidePublish = @"XHSNative.hidePublish";
-NSString *const kXHSNativeChatGlassOfficial = @"XHSNative.chatGlassOfficial";
 NSString *const kXHSNativeTabTitles = @"XHSNative.tabTitles";
 NSString *const kXHSNativeHideChannelLine = @"XHSNative.hideChannelLine";
 NSString *const kXHSNativeDoubleTapZoom = @"XHSNative.doubleTapZoom";

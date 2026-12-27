@@ -40,6 +40,7 @@
 + (void)openSettings;
 + (void)reselectPage:(UIViewController *)tabPage;
 + (BOOL)hasRebuiltTabs;
++ (NSArray<UITab *> *)filterTabs:(NSArray<UITab *> *)tabs;
 
 #pragma mark - 首页顶栏
 
@@ -71,7 +72,6 @@
 + (void)openGalleryZoomedFrom:(UIView *)browser;
 + (void)layoutVideoHead:(UIView *)head;
 + (void)layoutVideoEngage:(UIView *)bar;
-+ (void)layoutChatPage:(UIViewController *)page;
 
 #pragma mark - 设置界面
 

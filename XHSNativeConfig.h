@@ -14,8 +14,6 @@
 // 开关，默认都是开的
 extern NSString *const kXHSNativeSearchTab;     // 右侧的搜索
 extern NSString *const kXHSNativeSwapPublish;   // 交换搜索与发布：发布去底栏右侧，搜索回到首页顶栏，默认关
-extern NSString *const kXHSNativeHidePublish;   // 隐藏发布按钮：交换时底栏不加发布圆键，顶栏保留搜索，默认关
-extern NSString *const kXHSNativeChatGlassOfficial; // 私聊官方玻璃（实验）：尝试启用官方 Duo 配置，默认关
 extern NSString *const kXHSNativeTabTitles;     // 底栏图标下显示文字，默认关
 extern NSString *const kXHSNativeHideChannelLine; // 隐藏首页频道下面的红线，默认关
 extern NSString *const kXHSNativeDoubleTapZoom; // 双击笔记图片放大，不点赞，默认关

@@ -374,6 +374,41 @@ static NSArray<NSArray *> *glassBars(void) {
     return [self tabNamed:@"index"] != nil;
 }
 
+// 防止小红书自身在开启官方液态玻璃（如 GlassForSlabs）后直接调 setTabs: 覆盖隐藏/排序设置
++ (NSString *)nameForTab:(UITab *)tab {
+    NSString *name = tab.identifier;
+    if (name.length) return name;
+    UIViewController *page = [tab respondsToSelector:@selector(viewController)] ? tab.viewController : nil;
+    UITabBarItem *item = page.tabBarItem;
+    if ([item respondsToSelector:NSSelectorFromString(@"itemName")]) {
+        id value = [item valueForKey:@"itemName"];
+        if ([value isKindOfClass:NSString.class] && [(NSString *)value length]) return value;
+    }
+    return nil;
+}
+
++ (NSArray<UITab *> *)filterTabs:(NSArray<UITab *> *)tabs {
+    if (!tabs.count || ![self supportsGlass]) return tabs;
+    XHSNativeConfig *config = XHSNativeConfig.shared;
+    NSMutableArray<UITab *> *kept = [NSMutableArray arrayWithCapacity:tabs.count];
+    for (UITab *tab in tabs) {
+        NSString *name = [self nameForTab:tab];
+        if (name.length && [config isTabHidden:name]) continue;
+        [kept addObject:tab];
+    }
+    if (!kept.count) return tabs;
+    NSArray<NSString *> *order = config.tabOrder;
+    [kept sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(UITab *a, UITab *b) {
+        NSString *nameA = [self nameForTab:a];
+        NSString *nameB = [self nameForTab:b];
+        NSUInteger first = nameA.length ? [order indexOfObject:nameA] : NSNotFound;
+        NSUInteger second = nameB.length ? [order indexOfObject:nameB] : NSNotFound;
+        if (first == second) return NSOrderedSame;
+        return first < second ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    return kept;
+}
+
 + (NSArray<NSString *> *)legacyTabNames:(XYTabbarController *)controller {
     return [[controller.customtabBar valueForKey:@"tabs"] valueForKey:@"itemName"];
 }
@@ -422,8 +457,7 @@ static NSArray<NSArray *> *glassBars(void) {
         [tabs addObject:tab];
     }
     BOOL swapped = config.isPublishSwapped;
-    BOOL hidePublish = [config isOn:kXHSNativeHidePublish];
-    if (([config boolForKey:kXHSNativeSearchTab] && !swapped) || (swapped && !hidePublish)) {
+    if ([config boolForKey:kXHSNativeSearchTab] || swapped) {
         // 系统的搜索标签会自己单独排在右边。它不切页面，点了直接开小红书的搜索，见 shouldSelectTab。
         // 交换搜索与发布时，这一格换成发布
         if (!config.searchPage) config.searchPage = [UIViewController new];
@@ -1126,44 +1160,6 @@ static void darken(UIView *glass) {
     darken([self plateOn:bar key:&kVideoBottomKey below:lowest frame:frame bar:kXHSNativeBarVideoBottom]);
 }
 
-#pragma mark - 私聊页自绘玻璃
-
-static char kChatTopGlassKey, kChatBottomGlassKey;
-
-static void collectChatBars(UIView *root, UIView *pageView, UIView **top, UIView **bottom) {
-    for (UIView *view in root.subviews) {
-        if (![XHSNativeHelper isVisible:view]) continue;
-        CGRect frame = [view convertRect:view.bounds toView:pageView];
-        CGFloat width = CGRectGetWidth(pageView.bounds), height = CGRectGetHeight(pageView.bounds);
-        BOOL wide = CGRectGetWidth(frame) > width * 0.8;
-        BOOL barHeight = CGRectGetHeight(frame) >= 40 && CGRectGetHeight(frame) <= 110;
-        if (wide && barHeight && CGRectGetMinY(frame) > 40 && CGRectGetMinY(frame) < 140) {
-            if (!*top || CGRectGetHeight(frame) > CGRectGetHeight([(*top) convertRect:(*top).bounds toView:pageView])) *top = view;
-        }
-        if (wide && barHeight && CGRectGetMaxY(frame) > height - 140 && CGRectGetMaxY(frame) <= height + 1) {
-            if (!*bottom || CGRectGetHeight(frame) < CGRectGetHeight([(*bottom) convertRect:(*bottom).bounds toView:pageView])) *bottom = view;
-        }
-        collectChatBars(view, pageView, top, bottom);
-    }
-}
-
-+ (void)layoutChatPage:(UIViewController *)page {
-    if (![XHSNativeConfig.shared boolForKey:kXHSNativeGlassChat]) return;
-    if ([XHSNativeConfig.shared isOn:kXHSNativeChatGlassOfficial]) return;  // 官方实验模式时不叠自绘
-    UIView *top = nil, *bottom = nil;
-    collectChatBars(page.view, page.view, &top, &bottom);
-    if (top && top.subviews.count) {
-        [self clearBackground:top];
-        [self plateOn:top key:&kChatTopGlassKey below:top.subviews.firstObject frame:CGRectInset(top.bounds, 8, 4) bar:kXHSNativeBarComment];
-    }
-    if (bottom && bottom.subviews.count) {
-        [self clearBackground:bottom];
-        NSMutableArray *stack = [bottom.subviews mutableCopy];
-        while (stack.count) { UIView *v = stack.lastObject; [stack removeLastObject]; [self clearBackground:v]; [stack addObjectsFromArray:v.subviews]; }
-        [self plateOn:bottom key:&kChatBottomGlassKey below:bottom.subviews.firstObject frame:CGRectInset(bottom.bounds, 8, 4) bar:kXHSNativeBarComment];
-    }
-}
-
 #pragma mark - 设置界面
 
 + (NSString *)entryIdentity {
@@ -1195,7 +1191,6 @@ static void collectChatBars(UIView *root, UIView *pageView, UIView **top, UIView
     [rows addObject:switchRow(@"滚动时收起", [config boolForKey:kXHSNativeMinimize], [@"pref." stringByAppendingString:kXHSNativeMinimize])];
     [rows addObject:switchRow(@"显示底栏文字", config.isTabTitleShown, [@"pref." stringByAppendingString:kXHSNativeTabTitles])];
     [rows addObject:switchRow(@"交换搜索与发布", config.isPublishSwapped, [@"pref." stringByAppendingString:kXHSNativeSwapPublish])];
-    [rows addObject:switchRow(@"隐藏发布按钮", [config isOn:kXHSNativeHidePublish], [@"pref." stringByAppendingString:kXHSNativeHidePublish])];
     [rows addObject:gap(8)];
     [rows addObject:row(@"label", rowTitle(@"交换后，发布在底栏右侧，搜索回到首页顶栏。"), @"tabs.note")];
     [rows addObject:gap(24)];
@@ -1249,7 +1244,6 @@ static void collectChatBars(UIView *root, UIView *pageView, UIView **top, UIView
         if (!glass && ([option[1] isEqual:kXHSNativeGlassMessages] || [option[1] isEqual:kXHSNativeGlassChat])) continue;
         [rows addObject:switchRow(option[0], [config boolForKey:option[1]], [@"pref." stringByAppendingString:option[1]])];
     }
-    [rows addObject:switchRow(@"私聊官方玻璃（实验）", [config isOn:kXHSNativeChatGlassOfficial], [@"pref." stringByAppendingString:kXHSNativeChatGlassOfficial])];
     [rows addObject:switchRow(@"禁用液态玻璃", config.isGlassDisabled, [@"pref." stringByAppendingString:kXHSNativeDisableGlass])];
     [rows addObject:gap(8)];
     [rows addObject:row(@"label", rowTitle(@"下次进入页面时生效。\n禁用液态玻璃后重启小红书生效。"), @"glass.note")];
