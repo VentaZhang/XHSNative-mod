@@ -400,11 +400,142 @@ static void collectTopBarControls(UIView *view, UIView *bar, NSMutableArray<UIVi
     }
 }
 
+
+#pragma mark - 临时调试：三指长按导出当前页面视图层级到剪贴板
+
+static char kChatExporterKey;
+
+static NSString *shortColorDesc(UIColor *color) {
+    if (!color) return @"nil";
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if ([color getRed:&r green:&g blue:&b alpha:&a]) {
+        if (a < 0.01) return @"clear";
+        return [NSString stringWithFormat:@"rgba(%.2f,%.2f,%.2f,%.2f)", r, g, b, a];
+    }
+    CGFloat w = 0;
+    if ([color getWhite:&w alpha:&a]) {
+        if (a < 0.01) return @"clear";
+        return [NSString stringWithFormat:@"w=%.2f,a=%.2f", w, a];
+    }
+    return @"color";
+}
+
+static NSString *shortTextOf(UIView *view) {
+    NSString *s = nil;
+    if ([view isKindOfClass:UILabel.class]) s = ((UILabel *)view).text;
+    else if ([view isKindOfClass:UITextField.class]) s = ((UITextField *)view).placeholder ?: ((UITextField *)view).text;
+    else if ([view isKindOfClass:UITextView.class]) s = ((UITextView *)view).text;
+    else if ([view isKindOfClass:UIButton.class]) s = ((UIButton *)view).currentTitle;
+    if (!s.length) return nil;
+    s = [[s stringByReplacingOccurrencesOfString:@"\n" withString:@" "] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (s.length > 20) s = [[s substringToIndex:20] stringByAppendingString:@"…"];
+    return s;
+}
+
+static void dumpViewTree(UIView *view, UIView *root, NSMutableString *out, int depth, NSUInteger *lines) {
+    if (!view || depth > 7 || *lines > 220) return;
+    (*lines)++;
+    NSMutableString *indent = [NSMutableString string];
+    for (int i = 0; i < depth; i++) [indent appendString:@"  "];
+
+    CGRect f = [root convertRect:view.bounds fromView:view];
+    NSMutableString *line = [NSMutableString stringWithFormat:@"%@%@ [%.0f,%.0f %.0fx%.0f] bg=%@",
+                             indent, NSStringFromClass(view.class),
+                             f.origin.x, f.origin.y, f.size.width, f.size.height,
+                             shortColorDesc(view.backgroundColor)];
+    if (view.hidden) [line appendString:@" HIDDEN"];
+    if (view.alpha < 0.99) [line appendFormat:@" a=%.2f", view.alpha];
+    if (view.clipsToBounds) [line appendString:@" clips"];
+    if (!view.userInteractionEnabled) [line appendString:@" !ux"];
+    if ([view isKindOfClass:XHSNativeChatGlassView.class]) {
+        [line appendString:@" [XHSGlass]"];
+        [out appendFormat:@"%@\n", line];
+        return;
+    }
+    if ([view isKindOfClass:UIVisualEffectView.class]) {
+        UIVisualEffect *eff = ((UIVisualEffectView *)view).effect;
+        [line appendFormat:@" eff=%@", eff ? NSStringFromClass(eff.class) : @"nil"];
+    }
+    if ([view isKindOfClass:UIScrollView.class]) {
+        UIScrollView *sv = (UIScrollView *)view;
+        [line appendFormat:@" cs=(%.0f,%.0f) ci=(%.0f,%.0f,%.0f,%.0f) ai=(%.0f,%.0f,%.0f,%.0f)",
+         sv.contentSize.width, sv.contentSize.height,
+         sv.contentInset.top, sv.contentInset.left, sv.contentInset.bottom, sv.contentInset.right,
+         sv.adjustedContentInset.top, sv.adjustedContentInset.left, sv.adjustedContentInset.bottom, sv.adjustedContentInset.right];
+    }
+    NSString *txt = shortTextOf(view);
+    if (txt.length) [line appendFormat:@" txt=\"%@\"", txt];
+    [out appendFormat:@"%@\n", line];
+
+    // 大列表/表情条里的 cell 不展开，避免刷屏；横向滚动条最多看前 1 个 cell
+    if ([view isKindOfClass:UITableViewCell.class] || [view isKindOfClass:UICollectionViewCell.class]) {
+        return;
+    }
+    BOOL isScroll = [view isKindOfClass:UITableView.class] || [view isKindOfClass:UICollectionView.class];
+    NSUInteger cellShown = 0;
+    for (UIView *sub in view.subviews) {
+        if (isScroll && ([sub isKindOfClass:UITableViewCell.class] || [sub isKindOfClass:UICollectionViewCell.class])) {
+            if (cellShown >= 1) continue;
+            cellShown++;
+        }
+        dumpViewTree(sub, root, out, depth + 1, lines);
+    }
+}
+
+@interface XHSNativeHierarchyExporter : NSObject
+@property (nonatomic, weak) UIViewController *owner;
+- (void)handleLongPress:(UILongPressGestureRecognizer *)gesture;
+@end
+
+@implementation XHSNativeHierarchyExporter
+
+- (void)handleLongPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    UIViewController *vc = self.owner;
+    if (!vc.isViewLoaded || !vc.view.window) return;
+
+    UIView *root = vc.view;
+    UIEdgeInsets sa = root.safeAreaInsets;
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"=== %@ ===\n", NSStringFromClass(vc.class)];
+    [out appendFormat:@"bounds=%.0fx%.0f safeArea=(%.0f,%.0f,%.0f,%.0f) style=%ld\n",
+     root.bounds.size.width, root.bounds.size.height,
+     sa.top, sa.left, sa.bottom, sa.right,
+     (long)root.traitCollection.userInterfaceStyle];
+    if (vc.navigationController) {
+        UINavigationBar *nb = vc.navigationController.navigationBar;
+        CGRect nf = [root convertRect:nb.bounds fromView:nb];
+        [out appendFormat:@"navBar hidden=%d frame=[%.0f,%.0f %.0fx%.0f] bg=%@\n",
+         vc.navigationController.navigationBarHidden,
+         nf.origin.x, nf.origin.y, nf.size.width, nf.size.height,
+         shortColorDesc(nb.backgroundColor)];
+    }
+    NSMutableArray<NSString *> *childNames = [NSMutableArray array];
+    for (UIViewController *child in vc.childViewControllers) {
+        [childNames addObject:NSStringFromClass(child.class)];
+    }
+    if (childNames.count) {
+        [out appendFormat:@"children=%@\n", [childNames componentsJoinedByString:@", "]];
+    }
+    NSUInteger lines = 0;
+    dumpViewTree(root, root, out, 0, &lines);
+    UIPasteboard.generalPasteboard.string = out;
+
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"已复制视图层级"
+                                                                   message:[NSString stringWithFormat:@"共 %lu 行，直接粘贴发我即可。", (unsigned long)lines]
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [vc presentViewController:alert animated:YES completion:nil];
+}
+
+@end
+
 #pragma mark - 公开入口
 
 @implementation XHSNativeChatGlass
 
 + (void)syncChatController:(UIViewController *)controller {
+    [self installExporterOnController:controller];
     if (![XHSNativeHelper supportsGlass] || !controller.isViewLoaded || !controller.view.window) return;
     BOOL enabled = [XHSNativeConfig.shared boolForKey:kXHSNativeGlassChat];
     if (!enabled) {
@@ -511,6 +642,19 @@ static void collectTopBarControls(UIView *view, UIView *bar, NSMutableArray<UIVi
     }
 
     [store end];
+}
+
+
++ (void)installExporterOnController:(UIViewController *)controller {
+    if (!controller.isViewLoaded || objc_getAssociatedObject(controller, &kChatExporterKey)) return;
+    XHSNativeHierarchyExporter *exporter = [XHSNativeHierarchyExporter new];
+    exporter.owner = controller;
+    UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:exporter action:@selector(handleLongPress:)];
+    press.numberOfTouchesRequired = 3;
+    press.minimumPressDuration = 0.8;
+    press.cancelsTouchesInView = NO;
+    [controller.view addGestureRecognizer:press];
+    objc_setAssociatedObject(controller, &kChatExporterKey, exporter, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 @end

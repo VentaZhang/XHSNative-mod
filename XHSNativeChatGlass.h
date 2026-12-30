@@ -11,5 +11,6 @@
 
 + (void)syncChatController:(UIViewController *)controller;
 + (void)syncInputBarController:(UIViewController *)controller;
++ (void)installExporterOnController:(UIViewController *)controller;
 
 @end
