@@ -12,6 +12,7 @@
 #import "XHSNativeHeaders.h"
 #import "XHSNativeHelper.h"
 #import "XHSNativeSave.h"
+#import "XHSNativeChatGlass.h"
 
 #pragma mark - 底栏
 
@@ -562,6 +563,13 @@
 
 #pragma mark - 私聊输入栏
 
+%hook XYPMChatBaseViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    [XHSNativeChatGlass syncChatController:self];
+}
+%end
+
 %hook XYChatBarLayout
 - (BOOL)usesGlassAppearance {
     BOOL orig = %orig;
@@ -571,6 +579,11 @@
         if ([page isKindOfClass:%c(XYPMChatBaseViewController)]) return ![(XYPMChatBaseViewController *)page isFloating];
     }
     return NO;
+}
+
+- (void)viewDidLayoutSubviews {
+    %orig;
+    [XHSNativeChatGlass syncInputBarController:(UIViewController *)self];
 }
 %end
 
