@@ -44,6 +44,7 @@ extern NSString *const kXHSNativeGlassChat;
 extern NSString *const kXHSNativeGlassMessages;
 extern NSString *const kXHSNativeGlassVideo;
 extern NSString *const kXHSNativeChatTitleStyle; // 私信顶栏样式：0 默认靠左，1 并排紧凑居中，2 叠放居中
+extern NSString *const kXHSNativeChatContentPop; // 私信全局右滑返回（iOS 26 interactiveContentPopGestureRecognizer），默认关
 
 // 各处玻璃的名字，用来存它们的不透明度
 extern NSString *const kXHSNativeBarHome;

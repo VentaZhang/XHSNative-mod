@@ -1255,6 +1255,7 @@ static void darken(UIView *glass) {
         NSInteger styleIndex = config.chatTitleStyle;
         NSString *styleText = (styleIndex >= 0 && styleIndex < (NSInteger)styleTitles.count) ? styleTitles[styleIndex] : styleTitles[0];
         [rows addObject:row(@"arrow", with(rowTitle(@"私信顶栏样式"), @"setTrailing", styleText), @"chatTitleStyle")];
+        [rows addObject:switchRow(@"私信全局右滑返回", [config isOn:kXHSNativeChatContentPop], [@"pref." stringByAppendingString:kXHSNativeChatContentPop])];
     }
     [rows addObject:switchRow(@"禁用液态玻璃", config.isGlassDisabled, [@"pref." stringByAppendingString:kXHSNativeDisableGlass])];
     [rows addObject:gap(8)];

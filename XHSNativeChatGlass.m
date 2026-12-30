@@ -22,9 +22,11 @@
 #import "XHSNativeHelper.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 static char kChatStoreKey;
+static char kInputStoreKey;
 static char kChatTopBlurKey;
 static char kChatTouchKey;
 static char kChatInsetSavedKey;
@@ -32,6 +34,10 @@ static char kChatOrigBottomInsetKey;
 static char kChatOrigTopInsetKey;
 static char kChatCellGlassKey;
 static char kChatOrigTransformKey;
+static char kChatAvatarProxyKey;
+static char kChatPopStateKey;
+static char kChatManagedTableRefsKey;
+static char kChatKeyboardObsKey;
 
 static BOOL rectIsValid(CGRect rect) {
     return !CGRectIsEmpty(rect) &&
@@ -197,10 +203,12 @@ static void attachTouchFeedback(UIView *target, XHSNativeChatGlassView *glass, B
         _view.userInteractionEnabled = NO;
         _mask = [UIView new];
         _gradient = [CAGradientLayer layer];
-        _gradient.colors = @[(id)[UIColor.blackColor colorWithAlphaComponent:0.78].CGColor,
-                             (id)[UIColor.blackColor colorWithAlphaComponent:0.38].CGColor,
+        _gradient.colors = @[(id)[UIColor.blackColor colorWithAlphaComponent:0.85].CGColor,
+                             (id)[UIColor.blackColor colorWithAlphaComponent:0.50].CGColor,
+                             (id)[UIColor.blackColor colorWithAlphaComponent:0.22].CGColor,
+                             (id)[UIColor.blackColor colorWithAlphaComponent:0.06].CGColor,
                              (id)UIColor.clearColor.CGColor];
-        _gradient.locations = @[@0.0, @0.50, @1.0];
+        _gradient.locations = @[@0.0, @0.35, @0.62, @0.82, @1.0];
         _gradient.startPoint = CGPointMake(0.5, 0.0);
         _gradient.endPoint = CGPointMake(0.5, 1.0);
         [_mask.layer addSublayer:_gradient];
@@ -246,7 +254,9 @@ static void attachTouchFeedback(UIView *target, XHSNativeChatGlassView *glass, B
 @property (nonatomic, strong) NSMutableArray<XHSNativeChatSlot *> *slots;
 @property (nonatomic, strong) NSMutableSet *wanted;
 @property (nonatomic, assign) UIUserInterfaceStyle style;
++ (instancetype)storeForOwner:(id)owner key:(const void *)key create:(BOOL)create;
 + (instancetype)storeForOwner:(id)owner create:(BOOL)create;
++ (void)removeStoreForOwner:(id)owner key:(const void *)key;
 + (void)removeStoreForOwner:(id)owner;
 - (void)beginWithStyle:(UIUserInterfaceStyle)style;
 - (void)end;
@@ -259,22 +269,30 @@ static void attachTouchFeedback(UIView *target, XHSNativeChatGlassView *glass, B
 
 @implementation XHSNativeChatStore
 
-+ (instancetype)storeForOwner:(id)owner create:(BOOL)create {
-    if (!owner) return nil;
-    XHSNativeChatStore *store = objc_getAssociatedObject(owner, &kChatStoreKey);
++ (instancetype)storeForOwner:(id)owner key:(const void *)key create:(BOOL)create {
+    if (!owner || !key) return nil;
+    XHSNativeChatStore *store = objc_getAssociatedObject(owner, key);
     if (!store && create) {
         store = [XHSNativeChatStore new];
-        objc_setAssociatedObject(owner, &kChatStoreKey, store, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(owner, key, store, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     return store;
 }
 
-+ (void)removeStoreForOwner:(id)owner {
-    XHSNativeChatStore *store = [self storeForOwner:owner create:NO];
++ (instancetype)storeForOwner:(id)owner create:(BOOL)create {
+    return [self storeForOwner:owner key:&kChatStoreKey create:create];
+}
+
++ (void)removeStoreForOwner:(id)owner key:(const void *)key {
+    XHSNativeChatStore *store = [self storeForOwner:owner key:key create:NO];
     if (!store) return;
     [store beginWithStyle:UIUserInterfaceStyleUnspecified];
     [store end];
-    objc_setAssociatedObject(owner, &kChatStoreKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(owner, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
++ (void)removeStoreForOwner:(id)owner {
+    [self removeStoreForOwner:owner key:&kChatStoreKey];
 }
 
 - (instancetype)init {
@@ -608,9 +626,72 @@ static void resetTransformIfNeeded(UIView *view) {
     }
 }
 
+@interface XHSNativeChatAvatarProxy : UIButton
+@property (nonatomic, weak) UIButton *targetButton;
+- (void)proxyTapped;
+@end
+
+@implementation XHSNativeChatAvatarProxy
+- (void)proxyTapped {
+    UIButton *btn = self.targetButton;
+    if (btn) [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
+}
+@end
+
+static UIButton *findFirstButtonInside(UIView *root, int depth) {
+    if (!root || depth > 4) return nil;
+    if ([root isKindOfClass:UIButton.class]) return (UIButton *)root;
+    for (UIView *sub in root.subviews) {
+        UIButton *found = findFirstButtonInside(sub, depth + 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static void syncAvatarProxy(UIView *bar, UIView *avatarView, CGRect visibleFrameInBar, BOOL enabled) {
+    XHSNativeChatAvatarProxy *proxy = objc_getAssociatedObject(bar, &kChatAvatarProxyKey);
+    if (!enabled || !avatarView || !rectIsValid(visibleFrameInBar)) {
+        [proxy removeFromSuperview];
+        objc_setAssociatedObject(bar, &kChatAvatarProxyKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    UIButton *nativeBtn = findFirstButtonInside(avatarView, 0);
+    if (!nativeBtn) return;
+    if (!proxy) {
+        proxy = [XHSNativeChatAvatarProxy buttonWithType:UIButtonTypeCustom];
+        proxy.backgroundColor = UIColor.clearColor;
+        [proxy addTarget:proxy action:@selector(proxyTapped) forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(bar, &kChatAvatarProxyKey, proxy, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    proxy.targetButton = nativeBtn;
+    proxy.frame = CGRectInset(visibleFrameInBar, -4.0, -4.0);
+    if (proxy.superview != bar) {
+        [bar addSubview:proxy];
+    } else {
+        [bar bringSubviewToFront:proxy];
+    }
+}
+
+static void hideTopBarHairlines(UIView *view, int depth) {
+    if (!view || depth > 3 || [view isKindOfClass:XHSNativeChatGlassView.class]) return;
+    for (UIView *sub in view.subviews) {
+        if ([sub isKindOfClass:XHSNativeChatGlassView.class]) continue;
+        CGFloat h = CGRectGetHeight(sub.bounds);
+        CGFloat w = CGRectGetWidth(sub.bounds);
+        if (w >= 200.0 && h >= 0.0 && h <= 1.5 && ![sub isKindOfClass:UILabel.class]) {
+            sub.hidden = YES;
+            sub.backgroundColor = UIColor.clearColor;
+        }
+        if (depth < 2 && w >= 200.0 && h > 1.5) {
+            hideTopBarHairlines(sub, depth + 1);
+        }
+    }
+}
+
 static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
     if (!bar) return;
     [store clearBacking:bar];
+    hideTopBarHairlines(bar, 0);
     for (UIView *sub in bar.subviews) {
         if ([sub isKindOfClass:XHSNativeChatGlassView.class]) continue;
         if (CGRectGetWidth(sub.bounds) >= CGRectGetWidth(bar.bounds) * 0.85) {
@@ -719,6 +800,7 @@ static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
         CGFloat radius = CGRectGetHeight(plate) * 0.5;
         XHSNativeChatGlassView *glass = [store placeGlassFor:innerStack inCarrier:bar frame:plate radius:radius];
         attachTouchFeedback(innerStack, glass, NO);
+        syncAvatarProxy(bar, nil, CGRectZero, NO);
     } else if (mode == 1) {
         // 并排紧凑居中：整体水平移至屏幕正中，夹在左右圆圈之间
         CGFloat tx = barMidX - CGRectGetMidX(naturalFrame);
@@ -733,6 +815,7 @@ static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
         CGFloat radius = CGRectGetHeight(plate) * 0.5;
         XHSNativeChatGlassView *glass = [store placeGlassFor:innerStack inCarrier:bar frame:plate radius:radius];
         attachTouchFeedback(innerStack, glass, NO);
+        syncAvatarProxy(bar, nil, CGRectZero, NO);
     } else if (avatarView && textStack) {
         // 叠放居中（DYKiller / iMessage 风格）：大头像主角在上居中，可读昵称胶囊紧贴在下
         bar.clipsToBounds = NO;
@@ -766,6 +849,13 @@ static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
                                   pillW, pillH);
         XHSNativeChatGlassView *glass = [store placeGlassFor:innerStack inCarrier:bar frame:plate radius:pillH * 0.5];
         attachTouchFeedback(textStack, glass, NO);
+
+        CGFloat avSizeW = CGRectGetWidth(avNat) * avScale;
+        CGFloat avSizeH = CGRectGetHeight(avNat) * avScale;
+        CGRect visibleAvFrame = CGRectMake(barMidX - avSizeW * 0.5,
+                                           (barMidY - 14.0) - avSizeH * 0.5,
+                                           avSizeW, avSizeH);
+        syncAvatarProxy(bar, avatarView, visibleAvFrame, YES);
     }
     (void)kChatOrigTransformKey;
 }
@@ -797,11 +887,17 @@ static void syncQuickOperationBar(UIView *quickBar, XHSNativeChatStore *store) {
     }
 }
 
-static void syncShortcutInputBar(UIView *barRoot, XHSNativeChatStore *store) {
-    if (!barRoot || !viewIsShown(barRoot)) return;
-    [store clearBacking:barRoot];
+static BOOL syncShortcutInputBar(UIView *barRoot, XHSNativeChatStore *store) {
+    if (!barRoot || !viewIsShown(barRoot)) return NO;
 
     UIView *content = findDescendantWithClassFragment(barRoot, @"XYPMMessageShortcutBarBaseContentView", 3) ?: barRoot;
+    NSMutableArray<UIView *> *probeIcons = [NSMutableArray array];
+    collectDescendantsWithClassFragment(content, @"XYPMMessageShortcutBarIconView", probeIcons, 4);
+    UIView *probeText = findDescendantWithClassFragment(content, @"XYPMMessageShortcutBarTextContainerView", 4);
+    if (probeIcons.count == 0 && !probeText) return NO;
+
+    [store clearBacking:barRoot];
+
     [store clearBacking:content];
 
     // 清理同级实色底板
@@ -822,7 +918,7 @@ static void syncShortcutInputBar(UIView *barRoot, XHSNativeChatStore *store) {
             [store clearBacking:icon.superview];
         }
         CGRect f = [content convertRect:icon.bounds fromView:icon];
-        CGFloat size = 40.0;
+        CGFloat size = 34.0;
         CGRect plate = CGRectMake(CGRectGetMidX(f) - size * 0.5,
                                   CGRectGetMidY(f) - size * 0.5,
                                   size, size);
@@ -846,9 +942,10 @@ static void syncShortcutInputBar(UIView *barRoot, XHSNativeChatStore *store) {
         }
         CGRect f = [content convertRect:textContainer.bounds fromView:textContainer];
         CGFloat radius = MIN(CGRectGetHeight(f), 44.0) * 0.5;
-        XHSNativeChatGlassView *glass = [store placeGlassFor:textContainer inCarrier:content frame:CGRectInset(f, -2.0, -2.0) radius:radius];
+        XHSNativeChatGlassView *glass = [store placeGlassFor:textContainer inCarrier:content frame:CGRectInset(f, 1.0, -1.0) radius:radius];
         attachTouchFeedback(textContainer, glass, NO);
     }
+    return YES;
 }
 
 #pragma mark - P1 背景固态清理 + 列表全屏穿透
@@ -978,14 +1075,147 @@ static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
     }];
 }
 
+#pragma mark - iOS 26 全局右滑返回（可选开关，默认关）
+
+@interface XHSNativeChatPopState : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic, weak) UIGestureRecognizer *gesture;
+@property (nonatomic, weak) id<UIGestureRecognizerDelegate> savedDelegate;
+@property (nonatomic, assign) BOOL savedEnabled;
+@property (nonatomic, weak) UIView *chatRoot;
+@property (nonatomic, weak) UINavigationController *nav;
+@end
+
+@implementation XHSNativeChatPopState
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    UINavigationController *nav = self.nav;
+    if (!nav || nav.viewControllers.count <= 1) return NO;
+    UIView *root = self.chatRoot;
+    if (root) {
+        UIView *quickBar = findDescendantWithClassFragment(root, @"QuickOperationBarView", 4);
+        if (quickBar && viewIsShown(quickBar)) {
+            CGPoint pt = [gestureRecognizer locationInView:quickBar];
+            if (CGRectContainsPoint(quickBar.bounds, pt)) return NO;
+        }
+    }
+    return YES;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
+}
+@end
+
+static void syncContentPopGesture(UIViewController *controller) {
+    UINavigationController *nav = controller.navigationController;
+    SEL sel = NSSelectorFromString(@"interactiveContentPopGestureRecognizer");
+    if (!nav || ![nav respondsToSelector:sel]) return;
+    UIGestureRecognizer *pop = ((UIGestureRecognizer *(*)(id, SEL))objc_msgSend)(nav, sel);
+    if (![pop isKindOfClass:UIGestureRecognizer.class]) return;
+
+    BOOL wanted = [XHSNativeConfig.shared isOn:kXHSNativeChatContentPop];
+    XHSNativeChatPopState *state = objc_getAssociatedObject(controller, &kChatPopStateKey);
+    if (wanted) {
+        if (!state) {
+            state = [XHSNativeChatPopState new];
+            state.gesture = pop;
+            state.savedDelegate = pop.delegate;
+            state.savedEnabled = pop.enabled;
+            objc_setAssociatedObject(controller, &kChatPopStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        state.chatRoot = controller.view;
+        state.nav = nav;
+        pop.enabled = YES;
+        pop.delegate = state;
+    } else if (state && state.gesture == pop) {
+        pop.enabled = state.savedEnabled;
+        pop.delegate = state.savedDelegate;
+        objc_setAssociatedObject(controller, &kChatPopStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+#pragma mark - 持久层级守卫与键盘重绘
+
+@interface XHSNativeChatLayoutRefs : NSObject
+@property (nonatomic, weak) UIViewController *controller;
+@property (nonatomic, weak) UIView *root;
+@property (nonatomic, weak) UIView *preview;
+@property (nonatomic, weak) UIView *table;
+@property (nonatomic, weak) UIView *blurView;
+@property (nonatomic, weak) UIView *topBar;
+@property (nonatomic, weak) UIView *quickBar;
+@property (nonatomic, weak) UIView *inputBar;
+@end
+
+@implementation XHSNativeChatLayoutRefs
+@end
+
+static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
+                              UIView *blurView, UIView *topBar,
+                              UIView *quickBar, UIView *inputBar);
+
+static IMP gOrigTableLayout = NULL;
+static void xhs_managedTableLayout(id self, SEL _cmd) {
+    if (gOrigTableLayout) {
+        ((void (*)(id, SEL))gOrigTableLayout)(self, _cmd);
+    }
+    XHSNativeChatLayoutRefs *refs = objc_getAssociatedObject(self, &kChatManagedTableRefsKey);
+    if (!refs || !refs.root || !refs.root.window) return;
+    enforceChatZOrder(refs.root, refs.preview, refs.table, refs.blurView, refs.topBar, refs.quickBar, refs.inputBar);
+}
+
+static void installTableZOrderHook(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method m = class_getInstanceMethod(UITableView.class, @selector(layoutSubviews));
+        if (!m) return;
+        gOrigTableLayout = method_getImplementation(m);
+        method_setImplementation(m, (IMP)xhs_managedTableLayout);
+    });
+}
+
+@interface XHSNativeChatKeyboardObserver : NSObject
+@property (nonatomic, weak) UIViewController *controller;
+- (void)keyboardChanged:(NSNotification *)note;
+@end
+
+@implementation XHSNativeChatKeyboardObserver
+- (void)keyboardChanged:(NSNotification *)note {
+    __weak UIViewController *vc = self.controller;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (vc && vc.isViewLoaded && vc.view.window) {
+            [XHSNativeChatGlass syncChatController:vc];
+        }
+    });
+}
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+@end
+
+static void installKeyboardObserver(UIViewController *controller) {
+    if (!controller || objc_getAssociatedObject(controller, &kChatKeyboardObsKey)) return;
+    XHSNativeChatKeyboardObserver *obs = [XHSNativeChatKeyboardObserver new];
+    obs.controller = controller;
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserver:obs selector:@selector(keyboardChanged:) name:UIKeyboardDidShowNotification object:nil];
+    [nc addObserver:obs selector:@selector(keyboardChanged:) name:UIKeyboardWillHideNotification object:nil];
+    [nc addObserver:obs selector:@selector(keyboardChanged:) name:UIKeyboardDidHideNotification object:nil];
+    objc_setAssociatedObject(controller, &kChatKeyboardObsKey, obs, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 + (void)syncChatController:(UIViewController *)controller {
     installQuickEmojiHook();
-    if (![XHSNativeHelper supportsGlass] || !controller.isViewLoaded || !controller.view.window) return;
+    installTableZOrderHook();
+    if (!controller.isViewLoaded || !controller.view.window) return;
+    syncContentPopGesture(controller);
+    if (![XHSNativeHelper supportsGlass]) return;
+    installKeyboardObserver(controller);
 
     BOOL enabled = [XHSNativeConfig.shared boolForKey:kXHSNativeGlassChat];
     if (!enabled) {
         syncTopBlur(controller, nil, nil, nil, UIUserInterfaceStyleUnspecified, 0.0, NO);
-        [XHSNativeChatStore removeStoreForOwner:controller];
+        [XHSNativeChatStore removeStoreForOwner:controller key:&kChatStoreKey];
+        [XHSNativeChatStore removeStoreForOwner:controller key:&kInputStoreKey];
         return;
     }
 
@@ -1017,8 +1247,8 @@ static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
         extendChatTableViewIfNeeded(table, root, topBarBottom, bottomChromeTop);
     }
 
-    // 4. 顶部渐进模糊（多留 12pt 羽化空间，让放大后的叠放胶囊自然过渡）
-    CGFloat chatBlurBottom = (XHSNativeConfig.shared.chatTitleStyle == 2) ? (topBarBottom + 12.0) : topBarBottom;
+    // 4. 顶部渐进模糊（拉长羽化区间到 +32pt，彻底揉掉暗色灰边）
+    CGFloat chatBlurBottom = topBarBottom + 32.0;
     syncTopBlur(controller, root, topBar, table, style, chatBlurBottom, (topBar != nil && table != nil));
 
     // 5. 顶栏三模式布局 + 独立 Clear 玻璃
@@ -1031,15 +1261,37 @@ static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
         syncQuickOperationBar(quickBar, store);
     }
 
-    // 7. 输入栏（3 个 40x40 圆形图标 + 输入框胶囊）
+    // 7. 输入栏使用独立仓库，避免键盘动画空遍历把旧玻璃误删
     if (inputBar) {
-        syncShortcutInputBar(inputBar, store);
+        XHSNativeChatStore *inputStore = [XHSNativeChatStore storeForOwner:controller key:&kInputStoreKey create:YES];
+        [inputStore beginWithStyle:style];
+        BOOL synced = syncShortcutInputBar(inputBar, inputStore);
+        if (synced) {
+            [inputStore end];
+        } else {
+            [CATransaction commit];
+        }
     }
 
-    // 8. 强制重排层级：背景 -> 聊天列表 -> 顶部渐进模糊 -> 顶栏 / 快捷表情条 / 输入栏置顶
+    // 8. 强制重排层级并绑定到受管 UITableView 上，刷新列表时也不再盖住顶栏/底栏
     UIView *preview = findDescendantWithClassFragment(root, @"EmojiBackgroundPreviewView", 3);
     XHSNativeChatTopBlur *blurObj = objc_getAssociatedObject(controller, &kChatTopBlurKey);
     enforceChatZOrder(root, preview, table, blurObj ? blurObj.view : nil, topBar, quickBar, inputBar);
+    if (table) {
+        XHSNativeChatLayoutRefs *refs = objc_getAssociatedObject(table, &kChatManagedTableRefsKey);
+        if (!refs) {
+            refs = [XHSNativeChatLayoutRefs new];
+            objc_setAssociatedObject(table, &kChatManagedTableRefsKey, refs, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        refs.controller = controller;
+        refs.root = root;
+        refs.preview = preview;
+        refs.table = table;
+        refs.blurView = blurObj ? blurObj.view : nil;
+        refs.topBar = topBar;
+        refs.quickBar = quickBar;
+        refs.inputBar = inputBar;
+    }
 
     [store end];
 }
@@ -1050,7 +1302,7 @@ static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
 
     BOOL enabled = [XHSNativeConfig.shared boolForKey:kXHSNativeGlassChat];
     if (!enabled) {
-        [XHSNativeChatStore removeStoreForOwner:controller];
+        [XHSNativeChatStore removeStoreForOwner:controller key:&kInputStoreKey];
         return;
     }
 
@@ -1058,16 +1310,19 @@ static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
     if (!viewIsShown(root)) return;
 
     UIUserInterfaceStyle style = root.traitCollection.userInterfaceStyle;
-    XHSNativeChatStore *store = [XHSNativeChatStore storeForOwner:controller create:YES];
+    XHSNativeChatStore *store = [XHSNativeChatStore storeForOwner:controller key:&kInputStoreKey create:YES];
     [store beginWithStyle:style];
 
     UIView *quickBar = findDescendantWithClassFragment(root, @"QuickOperationBarView", 4);
     if (quickBar) syncQuickOperationBar(quickBar, store);
 
     UIView *inputBar = findDescendantWithClassFragment(root, @"XYPMMessageShortcutBarBaseView", 4) ?: root;
-    syncShortcutInputBar(inputBar, store);
-
-    [store end];
+    BOOL synced = syncShortcutInputBar(inputBar, store);
+    if (synced) {
+        [store end];
+    } else {
+        [CATransaction commit];
+    }
 }
 
 + (void)syncMessageCenterController:(UIViewController *)controller {

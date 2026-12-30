@@ -39,6 +39,7 @@ NSString *const kXHSNativeGlassChat = @"XHSNative.glass.chat";
 NSString *const kXHSNativeGlassMessages = @"XHSNative.glass.messages";
 NSString *const kXHSNativeGlassVideo = @"XHSNative.glass.video";
 NSString *const kXHSNativeChatTitleStyle = @"XHSNative.chatTitleStyle";
+NSString *const kXHSNativeChatContentPop = @"XHSNative.chatContentPop";
 
 NSString *const kXHSNativeBarHome = @"home";
 NSString *const kXHSNativeBarNoteTop = @"noteTop";
