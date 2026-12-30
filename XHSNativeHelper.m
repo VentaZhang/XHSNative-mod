@@ -1282,8 +1282,7 @@ static void darken(UIView *glass) {
         [rows addObject:row(@"selector", title, [NSString stringWithFormat:@"chatTitle.%ld", (long)i])];
     }
     [rows addObject:gap(8)];
-    [rows addObject:row(@"label", rowTitle(@"「并排紧凑居中」将头像和昵称一起居中并收紧胶囊宽度。
-「叠放居中」为 DYKiller / iMessage 风格，头像在上、昵称胶囊在下。"), @"note")];
+    [rows addObject:row(@"label", rowTitle(@"「并排紧凑居中」将头像和昵称一起居中并收紧胶囊宽度。\n「叠放居中」为 DYKiller / iMessage 风格，头像在上、昵称胶囊在下。"), @"note")];
     return rows;
 }
 

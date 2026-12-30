@@ -904,9 +904,10 @@ static void extendChatTableViewIfNeeded(UITableView *table, UIView *root,
                 table.frame = targetInSuper;
             }
             if (insetChanged) {
-                inset.top = desiredTop;
-                inset.bottom = desiredBottom;
-                table.contentInset = inset;
+                UIEdgeInsets nextInset = inset;
+                nextInset.top = desiredTop;
+                nextInset.bottom = desiredBottom;
+                table.contentInset = nextInset;
                 UIEdgeInsets scrollInd = table.verticalScrollIndicatorInsets;
                 scrollInd.top = desiredTop;
                 scrollInd.bottom = desiredBottom;
