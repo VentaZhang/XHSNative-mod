@@ -43,6 +43,7 @@ extern NSString *const kXHSNativeGlassProfile;
 extern NSString *const kXHSNativeGlassChat;
 extern NSString *const kXHSNativeGlassMessages;
 extern NSString *const kXHSNativeGlassVideo;
+extern NSString *const kXHSNativeChatTitleStyle; // 私信顶栏样式：0 默认靠左，1 并排紧凑居中，2 叠放居中
 
 // 各处玻璃的名字，用来存它们的不透明度
 extern NSString *const kXHSNativeBarHome;
@@ -110,6 +111,8 @@ extern NSString *const kXHSNativeBarSearch;
 @property (nonatomic, assign) CGFloat blurPercent;
 @property (nonatomic, assign) CGFloat tabIconSize;
 @property (nonatomic, assign) CGFloat tabTitleSize;
+// 私信顶栏样式：0 默认靠左，1 并排紧凑居中，2 叠放居中
+@property (nonatomic, assign) NSInteger chatTitleStyle;
 
 // 清掉所有 XHSNative 的设置
 - (void)reset;

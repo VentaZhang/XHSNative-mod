@@ -1250,6 +1250,12 @@ static void darken(UIView *glass) {
         if (!glass && ([option[1] isEqual:kXHSNativeGlassMessages] || [option[1] isEqual:kXHSNativeGlassChat])) continue;
         [rows addObject:switchRow(option[0], [config boolForKey:option[1]], [@"pref." stringByAppendingString:option[1]])];
     }
+    if (glass) {
+        NSArray *styleTitles = @[@"默认靠左", @"并排紧凑居中", @"叠放居中"];
+        NSInteger styleIndex = config.chatTitleStyle;
+        NSString *styleText = (styleIndex >= 0 && styleIndex < (NSInteger)styleTitles.count) ? styleTitles[styleIndex] : styleTitles[0];
+        [rows addObject:row(@"arrow", with(rowTitle(@"私信顶栏样式"), @"setTrailing", styleText), @"chatTitleStyle")];
+    }
     [rows addObject:switchRow(@"禁用液态玻璃", config.isGlassDisabled, [@"pref." stringByAppendingString:kXHSNativeDisableGlass])];
     [rows addObject:gap(8)];
     [rows addObject:row(@"label", rowTitle(@"下次进入页面时生效。\n禁用液态玻璃后重启小红书生效。"), @"glass.note")];
@@ -1267,10 +1273,25 @@ static void darken(UIView *glass) {
     return rows;
 }
 
++ (NSArray *)chatTitleStyleRows {
+    NSArray *titles = @[@"默认靠左", @"并排紧凑居中", @"叠放居中"];
+    NSInteger current = XHSNativeConfig.shared.chatTitleStyle;
+    NSMutableArray *rows = [NSMutableArray arrayWithObject:gap(12)];
+    for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
+        id title = withFlag(rowTitle(titles[i]), @"setSelected", i == current);
+        [rows addObject:row(@"selector", title, [NSString stringWithFormat:@"chatTitle.%ld", (long)i])];
+    }
+    [rows addObject:gap(8)];
+    [rows addObject:row(@"label", rowTitle(@"「并排紧凑居中」将头像和昵称一起居中并收紧胶囊宽度。
+「叠放居中」为 DYKiller / iMessage 风格，头像在上、昵称胶囊在下。"), @"note")];
+    return rows;
+}
+
 + (NSArray *)rowsForMode:(NSString *)mode {
     if (!mode) return [self settingsRows];
     if ([self isOrderMode:mode]) return [self orderRowsForMode:mode];
     if ([mode isEqualToString:@"channelNames"]) return [self channelNameRows];
+    if ([mode isEqualToString:@"chatTitleStyle"]) return [self chatTitleStyleRows];
     return [self valueRowsForMode:mode];
 }
 
@@ -1376,6 +1397,7 @@ static void darken(UIView *glass) {
     if ([mode isEqualToString:@"blur"]) return @"模糊程度";
     if ([mode isEqualToString:@"tabIconSize"]) return @"图标大小";
     if ([mode isEqualToString:@"tabTitleSize"]) return @"文字大小";
+    if ([mode isEqualToString:@"chatTitleStyle"]) return @"私信顶栏样式";
     for (NSArray *bar in glassBars())
         if ([bar[1] isEqualToString:mode]) return [bar[0] stringByAppendingString:@"不透明度"];
     return @"XHSNative";
@@ -1412,8 +1434,12 @@ static void darken(UIView *glass) {
     XHSNativeConfig *config = XHSNativeConfig.shared;
     if ([identity hasPrefix:@"name."]) {
         [self renameChannel:[identity substringFromIndex:5].integerValue onPage:page];
+    } else if ([identity hasPrefix:@"chatTitle."]) {
+        config.chatTitleStyle = [identity substringFromIndex:10].integerValue;
+        [self applySettings];
+        [page.navigationController popViewControllerAnimated:YES];
     } else if ([self isOrderMode:identity] || [identity hasPrefix:@"fill."] ||
-               [@[@"channelNames", @"blur", @"tabIconSize", @"tabTitleSize"] containsObject:identity]) {
+               [@[@"channelNames", @"blur", @"tabIconSize", @"tabTitleSize", @"chatTitleStyle"] containsObject:identity]) {
         XHSNativeSettingsPage *next = [[objc_getClass("XHSNativeSettingsPage") alloc] init];
         next.mode = [identity hasPrefix:@"fill."] ? [identity substringFromIndex:5] : identity;
         [page.navigationController pushViewController:next animated:YES];

@@ -38,6 +38,7 @@ NSString *const kXHSNativeGlassProfile = @"XHSNative.glass.profile";
 NSString *const kXHSNativeGlassChat = @"XHSNative.glass.chat";
 NSString *const kXHSNativeGlassMessages = @"XHSNative.glass.messages";
 NSString *const kXHSNativeGlassVideo = @"XHSNative.glass.video";
+NSString *const kXHSNativeChatTitleStyle = @"XHSNative.chatTitleStyle";
 
 NSString *const kXHSNativeBarHome = @"home";
 NSString *const kXHSNativeBarNoteTop = @"noteTop";
@@ -230,6 +231,17 @@ static CGFloat number(NSString *key, CGFloat fallback, CGFloat low, CGFloat high
 
 - (void)setTabTitleSize:(CGFloat)size {
     [[[self class] defaults] setDouble:size forKey:kTabTitleSize];
+}
+
+- (NSInteger)chatTitleStyle {
+    NSInteger value = [[[self class] defaults] integerForKey:kXHSNativeChatTitleStyle];
+    return (value >= 0 && value <= 2) ? value : 0;
+}
+
+- (void)setChatTitleStyle:(NSInteger)style {
+    NSInteger clamped = (style >= 0 && style <= 2) ? style : 0;
+    [[[self class] defaults] setInteger:clamped forKey:kXHSNativeChatTitleStyle];
+    [[[self class] defaults] synchronize];
 }
 
 - (void)reset {

@@ -494,7 +494,7 @@
 - (void)viewDidLayoutSubviews {
     %orig;
     [XHSNativeHelper extendTabPage:self];
-    if ([XHSNativeHelper supportsGlass]) [XHSNativeChatGlass installExporterOnController:self];
+    if ([XHSNativeHelper supportsGlass]) [XHSNativeChatGlass syncMessageCenterController:self];
 }
 %end
 
