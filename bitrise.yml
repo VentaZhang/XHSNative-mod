@@ -17,7 +17,8 @@ workflows:
             xcodebuild -version
             export THEOS="$PWD/.toolchain/theos"
             if [ ! -d "$THEOS" ]; then
-              git clone --recursive https://github.com/roothide/theos.git "$THEOS"
+              git clone https://github.com/roothide/theos.git "$THEOS"
+              git -C "$THEOS" fetch origin 958fea4f779943505b15b93c88bb4db8d97b346d
               git -C "$THEOS" checkout 958fea4f779943505b15b93c88bb4db8d97b346d
               git -C "$THEOS" submodule update --init --recursive
             fi
