@@ -193,14 +193,14 @@ static void attachTouchFeedback(UIView *target, XHSNativeChatGlassView *glass, B
 
 - (instancetype)init {
     if ((self = [super init])) {
-        _view = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleRegular]];
+        _view = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
         _view.userInteractionEnabled = NO;
         _mask = [UIView new];
         _gradient = [CAGradientLayer layer];
-        _gradient.colors = @[(id)UIColor.blackColor.CGColor,
-                             (id)[UIColor.blackColor colorWithAlphaComponent:0.82].CGColor,
+        _gradient.colors = @[(id)[UIColor.blackColor colorWithAlphaComponent:0.78].CGColor,
+                             (id)[UIColor.blackColor colorWithAlphaComponent:0.38].CGColor,
                              (id)UIColor.clearColor.CGColor];
-        _gradient.locations = @[@0.0, @0.62, @1.0];
+        _gradient.locations = @[@0.0, @0.50, @1.0];
         _gradient.startPoint = CGPointMake(0.5, 0.0);
         _gradient.endPoint = CGPointMake(0.5, 1.0);
         [_mask.layer addSublayer:_gradient];
@@ -734,28 +734,33 @@ static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
         XHSNativeChatGlassView *glass = [store placeGlassFor:innerStack inCarrier:bar frame:plate radius:radius];
         attachTouchFeedback(innerStack, glass, NO);
     } else if (avatarView && textStack) {
-        // 叠放居中（DYKiller / iMessage 风格）：头像在上居中，昵称胶囊在下居中
+        // 叠放居中（DYKiller / iMessage 风格）：大头像主角在上居中，可读昵称胶囊紧贴在下
+        bar.clipsToBounds = NO;
+        titleView.clipsToBounds = NO;
+        innerStack.clipsToBounds = NO;
+
         CGRect avNat = [bar convertRect:avatarView.bounds fromView:avatarView];
         CGRect txNat = [bar convertRect:textStack.bounds fromView:textStack];
         CGFloat barMidY = CGRectGetMidY(bar.bounds);
 
+        CGFloat avScale = 1.20;
         CGFloat avDx = barMidX - CGRectGetMidX(avNat);
-        CGFloat avDy = (barMidY - 12.0) - CGRectGetMidY(avNat);
+        CGFloat avDy = (barMidY - 14.0) - CGRectGetMidY(avNat);
         avatarView.transform = CGAffineTransformConcat(
-            CGAffineTransformMakeScale(0.92, 0.92),
+            CGAffineTransformMakeScale(avScale, avScale),
             CGAffineTransformMakeTranslation(avDx, avDy)
         );
 
+        CGFloat txScale = 0.96;
         CGFloat txDx = barMidX - CGRectGetMidX(txNat);
         CGFloat txDy = (barMidY + 18.0) - CGRectGetMidY(txNat);
         textStack.transform = CGAffineTransformConcat(
-            CGAffineTransformMakeScale(0.88, 0.88),
+            CGAffineTransformMakeScale(txScale, txScale),
             CGAffineTransformMakeTranslation(txDx, txDy)
         );
 
-        // 昵称胶囊玻璃紧贴缩小后的文字栈
-        CGFloat pillW = MIN(MAX(CGRectGetWidth(txNat) * 0.88 + 20.0, 72.0), safeRight - safeLeft);
-        CGFloat pillH = 24.0;
+        CGFloat pillW = MIN(MAX(CGRectGetWidth(txNat) * txScale + 22.0, 80.0), safeRight - safeLeft);
+        CGFloat pillH = 26.0;
         CGRect plate = CGRectMake(barMidX - pillW * 0.5,
                                   (barMidY + 18.0) - pillH * 0.5,
                                   pillW, pillH);
@@ -932,6 +937,47 @@ static void extendChatTableViewIfNeeded(UITableView *table, UIView *root,
     installQuickEmojiHook();
 }
 
+static UIView *directChildContaining(UIView *view, UIView *root) {
+    if (!view || !root) return nil;
+    UIView *cur = view;
+    while (cur && cur.superview && cur.superview != root) {
+        cur = cur.superview;
+    }
+    return (cur && cur.superview == root) ? cur : nil;
+}
+
+static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
+                              UIView *blurView, UIView *topBar,
+                              UIView *quickBar, UIView *inputBar) {
+    if (!root) return;
+    UIView *previewChild = directChildContaining(preview, root);
+    UIView *listChild = directChildContaining(table, root);
+    UIView *topChild = directChildContaining(topBar, root);
+    UIView *quickChild = directChildContaining(quickBar, root);
+    UIView *inputChild = directChildContaining(inputBar, root);
+
+    [UIView performWithoutAnimation:^{
+        if (previewChild) {
+            [root sendSubviewToBack:previewChild];
+        }
+        if (listChild && previewChild && listChild != previewChild) {
+            [root insertSubview:listChild aboveSubview:previewChild];
+        }
+        if (blurView && listChild && blurView != listChild && blurView.superview == root) {
+            [root insertSubview:blurView aboveSubview:listChild];
+        }
+        if (topChild && topChild != listChild) {
+            [root bringSubviewToFront:topChild];
+        }
+        if (quickChild && quickChild != listChild) {
+            [root bringSubviewToFront:quickChild];
+        }
+        if (inputChild && inputChild != listChild) {
+            [root bringSubviewToFront:inputChild];
+        }
+    }];
+}
+
 + (void)syncChatController:(UIViewController *)controller {
     installQuickEmojiHook();
     if (![XHSNativeHelper supportsGlass] || !controller.isViewLoaded || !controller.view.window) return;
@@ -971,8 +1017,9 @@ static void extendChatTableViewIfNeeded(UITableView *table, UIView *root,
         extendChatTableViewIfNeeded(table, root, topBarBottom, bottomChromeTop);
     }
 
-    // 4. 顶部渐进模糊
-    syncTopBlur(controller, root, topBar, table, style, topBarBottom, (topBar != nil && table != nil));
+    // 4. 顶部渐进模糊（多留 12pt 羽化空间，让放大后的叠放胶囊自然过渡）
+    CGFloat chatBlurBottom = (XHSNativeConfig.shared.chatTitleStyle == 2) ? (topBarBottom + 12.0) : topBarBottom;
+    syncTopBlur(controller, root, topBar, table, style, chatBlurBottom, (topBar != nil && table != nil));
 
     // 5. 顶栏三模式布局 + 独立 Clear 玻璃
     if (topBar) {
@@ -988,6 +1035,11 @@ static void extendChatTableViewIfNeeded(UITableView *table, UIView *root,
     if (inputBar) {
         syncShortcutInputBar(inputBar, store);
     }
+
+    // 8. 强制重排层级：背景 -> 聊天列表 -> 顶部渐进模糊 -> 顶栏 / 快捷表情条 / 输入栏置顶
+    UIView *preview = findDescendantWithClassFragment(root, @"EmojiBackgroundPreviewView", 3);
+    XHSNativeChatTopBlur *blurObj = objc_getAssociatedObject(controller, &kChatTopBlurKey);
+    enforceChatZOrder(root, preview, table, blurObj ? blurObj.view : nil, topBar, quickBar, inputBar);
 
     [store end];
 }
