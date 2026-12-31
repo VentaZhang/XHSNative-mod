@@ -1026,14 +1026,6 @@ static void extendChatTableViewIfNeeded(UITableView *table, UIView *root,
     }
 }
 
-#pragma mark - 公开入口
-
-@implementation XHSNativeChatGlass
-
-+ (void)installHooksIfNeeded {
-    installQuickEmojiHook();
-}
-
 static UIView *directChildContaining(UIView *view, UIView *root) {
     if (!view || !root) return nil;
     UIView *cur = view;
@@ -1201,6 +1193,14 @@ static void installKeyboardObserver(UIViewController *controller) {
     [nc addObserver:obs selector:@selector(keyboardChanged:) name:UIKeyboardWillHideNotification object:nil];
     [nc addObserver:obs selector:@selector(keyboardChanged:) name:UIKeyboardDidHideNotification object:nil];
     objc_setAssociatedObject(controller, &kChatKeyboardObsKey, obs, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+#pragma mark - 公开入口
+
+@implementation XHSNativeChatGlass
+
++ (void)installHooksIfNeeded {
+    installQuickEmojiHook();
 }
 
 + (void)syncChatController:(UIViewController *)controller {
