@@ -502,8 +502,11 @@ static void syncTopBlur(UIView *owner, UIView *parent, UIView *bar, UIScrollView
         if (blur.view.superview != parent) {
             [parent insertSubview:blur.view aboveSubview:listContainer];
         } else {
-            // 始终保持紧贴 listContainer 上方、低于自定义顶栏
-            [parent insertSubview:blur.view aboveSubview:listContainer];
+            NSUInteger listIdx = [parent.subviews indexOfObjectIdenticalTo:listContainer];
+            NSUInteger blurIdx = [parent.subviews indexOfObjectIdenticalTo:blur.view];
+            if (listIdx != NSNotFound && blurIdx != NSNotFound && blurIdx < listIdx) {
+                [parent insertSubview:blur.view aboveSubview:listContainer];
+            }
         }
     }];
 }
@@ -667,7 +670,7 @@ static void syncAvatarProxy(UIView *bar, UIView *avatarView, CGRect visibleFrame
     proxy.frame = CGRectInset(visibleFrameInBar, -4.0, -4.0);
     if (proxy.superview != bar) {
         [bar addSubview:proxy];
-    } else {
+    } else if (bar.subviews.lastObject != proxy) {
         [bar bringSubviewToFront:proxy];
     }
 }
@@ -1046,23 +1049,44 @@ static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
     UIView *inputChild = directChildContaining(inputBar, root);
 
     [UIView performWithoutAnimation:^{
-        if (previewChild) {
+        if (previewChild && root.subviews.firstObject != previewChild) {
             [root sendSubviewToBack:previewChild];
         }
         if (listChild && previewChild && listChild != previewChild) {
-            [root insertSubview:listChild aboveSubview:previewChild];
+            NSUInteger pIdx = [root.subviews indexOfObjectIdenticalTo:previewChild];
+            NSUInteger lIdx = [root.subviews indexOfObjectIdenticalTo:listChild];
+            if (pIdx != NSNotFound && lIdx != NSNotFound && lIdx < pIdx) {
+                [root insertSubview:listChild aboveSubview:previewChild];
+            }
         }
         if (blurView && listChild && blurView != listChild && blurView.superview == root) {
-            [root insertSubview:blurView aboveSubview:listChild];
+            NSUInteger lIdx = [root.subviews indexOfObjectIdenticalTo:listChild];
+            NSUInteger bIdx = [root.subviews indexOfObjectIdenticalTo:blurView];
+            if (lIdx != NSNotFound && bIdx != NSNotFound && bIdx < lIdx) {
+                [root insertSubview:blurView aboveSubview:listChild];
+            }
         }
-        if (topChild && topChild != listChild) {
-            [root bringSubviewToFront:topChild];
+        NSArray<UIView *> *chromes = @[];
+        NSMutableArray<UIView *> *tmp = [NSMutableArray array];
+        if (topChild && topChild != listChild) [tmp addObject:topChild];
+        if (quickChild && quickChild != listChild && ![tmp containsObject:quickChild]) [tmp addObject:quickChild];
+        if (inputChild && inputChild != listChild && ![tmp containsObject:inputChild]) [tmp addObject:inputChild];
+        chromes = tmp;
+
+        NSUInteger floorIdx = 0;
+        if (listChild) {
+            NSUInteger lIdx = [root.subviews indexOfObjectIdenticalTo:listChild];
+            if (lIdx != NSNotFound) floorIdx = MAX(floorIdx, lIdx);
         }
-        if (quickChild && quickChild != listChild) {
-            [root bringSubviewToFront:quickChild];
+        if (blurView && blurView.superview == root) {
+            NSUInteger bIdx = [root.subviews indexOfObjectIdenticalTo:blurView];
+            if (bIdx != NSNotFound) floorIdx = MAX(floorIdx, bIdx);
         }
-        if (inputChild && inputChild != listChild) {
-            [root bringSubviewToFront:inputChild];
+        for (UIView *chrome in chromes) {
+            NSUInteger cIdx = [root.subviews indexOfObjectIdenticalTo:chrome];
+            if (cIdx != NSNotFound && cIdx < floorIdx) {
+                [root bringSubviewToFront:chrome];
+            }
         }
     }];
 }
@@ -1145,25 +1169,7 @@ static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
                               UIView *blurView, UIView *topBar,
                               UIView *quickBar, UIView *inputBar);
 
-static IMP gOrigTableLayout = NULL;
-static void xhs_managedTableLayout(id self, SEL _cmd) {
-    if (gOrigTableLayout) {
-        ((void (*)(id, SEL))gOrigTableLayout)(self, _cmd);
-    }
-    XHSNativeChatLayoutRefs *refs = objc_getAssociatedObject(self, &kChatManagedTableRefsKey);
-    if (!refs || !refs.root || !refs.root.window) return;
-    enforceChatZOrder(refs.root, refs.preview, refs.table, refs.blurView, refs.topBar, refs.quickBar, refs.inputBar);
-}
-
-static void installTableZOrderHook(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        Method m = class_getInstanceMethod(UITableView.class, @selector(layoutSubviews));
-        if (!m) return;
-        gOrigTableLayout = method_getImplementation(m);
-        method_setImplementation(m, (IMP)xhs_managedTableLayout);
-    });
-}
+// v5.3: 已移除全局 UITableView -layoutSubviews hook，杜绝无限 layoutSubviews 死循环
 
 @interface XHSNativeChatKeyboardObserver : NSObject
 @property (nonatomic, weak) UIViewController *controller;
@@ -1205,7 +1211,6 @@ static void installKeyboardObserver(UIViewController *controller) {
 
 + (void)syncChatController:(UIViewController *)controller {
     installQuickEmojiHook();
-    installTableZOrderHook();
     if (!controller.isViewLoaded || !controller.view.window) return;
     syncContentPopGesture(controller);
     if (![XHSNativeHelper supportsGlass]) return;
@@ -1277,21 +1282,7 @@ static void installKeyboardObserver(UIViewController *controller) {
     UIView *preview = findDescendantWithClassFragment(root, @"EmojiBackgroundPreviewView", 3);
     XHSNativeChatTopBlur *blurObj = objc_getAssociatedObject(controller, &kChatTopBlurKey);
     enforceChatZOrder(root, preview, table, blurObj ? blurObj.view : nil, topBar, quickBar, inputBar);
-    if (table) {
-        XHSNativeChatLayoutRefs *refs = objc_getAssociatedObject(table, &kChatManagedTableRefsKey);
-        if (!refs) {
-            refs = [XHSNativeChatLayoutRefs new];
-            objc_setAssociatedObject(table, &kChatManagedTableRefsKey, refs, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        refs.controller = controller;
-        refs.root = root;
-        refs.preview = preview;
-        refs.table = table;
-        refs.blurView = blurObj ? blurObj.view : nil;
-        refs.topBar = topBar;
-        refs.quickBar = quickBar;
-        refs.inputBar = inputBar;
-    }
+
 
     [store end];
 }
