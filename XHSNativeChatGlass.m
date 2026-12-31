@@ -38,6 +38,8 @@ static char kChatAvatarProxyKey;
 static char kChatPopStateKey;
 static char kChatManagedTableRefsKey;
 static char kChatKeyboardObsKey;
+static char kChatOrigStackAlignKey;
+static char kChatOrigLabelAlignKey;
 
 static BOOL rectIsValid(CGRect rect) {
     return !CGRectIsEmpty(rect) &&
@@ -62,7 +64,7 @@ static UIColor *glassTintForStyle(UIUserInterfaceStyle style) {
     if (style == UIUserInterfaceStyleDark) {
         return [UIColor colorWithWhite:0.14 alpha:0.16];
     }
-    return [UIColor colorWithWhite:1.0 alpha:0.14];
+    return [UIColor colorWithWhite:1.0 alpha:0.24];
 }
 
 static NSString *classNameOf(id obj) {
@@ -203,12 +205,13 @@ static void attachTouchFeedback(UIView *target, XHSNativeChatGlassView *glass, B
         _view.userInteractionEnabled = NO;
         _mask = [UIView new];
         _gradient = [CAGradientLayer layer];
-        _gradient.colors = @[(id)[UIColor.blackColor colorWithAlphaComponent:0.85].CGColor,
-                             (id)[UIColor.blackColor colorWithAlphaComponent:0.50].CGColor,
-                             (id)[UIColor.blackColor colorWithAlphaComponent:0.22].CGColor,
-                             (id)[UIColor.blackColor colorWithAlphaComponent:0.06].CGColor,
+        _gradient.colors = @[(id)[UIColor.blackColor colorWithAlphaComponent:0.72].CGColor,
+                             (id)[UIColor.blackColor colorWithAlphaComponent:0.42].CGColor,
+                             (id)[UIColor.blackColor colorWithAlphaComponent:0.20].CGColor,
+                             (id)[UIColor.blackColor colorWithAlphaComponent:0.08].CGColor,
+                             (id)[UIColor.blackColor colorWithAlphaComponent:0.02].CGColor,
                              (id)UIColor.clearColor.CGColor];
-        _gradient.locations = @[@0.0, @0.35, @0.62, @0.82, @1.0];
+        _gradient.locations = @[@0.0, @0.28, @0.52, @0.72, @0.88, @1.0];
         _gradient.startPoint = CGPointMake(0.5, 0.0);
         _gradient.endPoint = CGPointMake(0.5, 1.0);
         [_mask.layer addSublayer:_gradient];
@@ -676,7 +679,13 @@ static void syncAvatarProxy(UIView *bar, UIView *avatarView, CGRect visibleFrame
 }
 
 static void hideTopBarHairlines(UIView *view, int depth) {
-    if (!view || depth > 3 || [view isKindOfClass:XHSNativeChatGlassView.class]) return;
+    if (!view || depth > 4 || [view isKindOfClass:XHSNativeChatGlassView.class]) return;
+    if (view.layer.borderWidth > 0.0 && view.layer.borderWidth <= 1.5 && CGRectGetWidth(view.bounds) >= 200.0) {
+        view.layer.borderWidth = 0.0;
+    }
+    if (view.layer.shadowOpacity > 0.0 && CGRectGetWidth(view.bounds) >= 200.0) {
+        view.layer.shadowOpacity = 0.0;
+    }
     for (UIView *sub in view.subviews) {
         if ([sub isKindOfClass:XHSNativeChatGlassView.class]) continue;
         CGFloat h = CGRectGetHeight(sub.bounds);
@@ -684,15 +693,41 @@ static void hideTopBarHairlines(UIView *view, int depth) {
         if (w >= 200.0 && h >= 0.0 && h <= 1.5 && ![sub isKindOfClass:UILabel.class]) {
             sub.hidden = YES;
             sub.backgroundColor = UIColor.clearColor;
+            sub.layer.borderWidth = 0.0;
+            sub.layer.shadowOpacity = 0.0;
         }
-        if (depth < 2 && w >= 200.0 && h > 1.5) {
+        if (depth < 4 && w >= 200.0 && h > 1.5) {
             hideTopBarHairlines(sub, depth + 1);
         }
     }
 }
 
-static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
-    if (!bar) return;
+static void applyTextStackCentering(UIView *view, BOOL center) {
+    if (!view) return;
+    if ([view isKindOfClass:UIStackView.class]) {
+        UIStackView *sv = (UIStackView *)view;
+        if (!objc_getAssociatedObject(sv, &kChatOrigStackAlignKey)) {
+            objc_setAssociatedObject(sv, &kChatOrigStackAlignKey, @(sv.alignment), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (sv.axis == UILayoutConstraintAxisVertical) {
+            sv.alignment = center ? UIStackViewAlignmentCenter : (UIStackViewAlignment)[objc_getAssociatedObject(sv, &kChatOrigStackAlignKey) integerValue];
+        }
+    }
+    if ([view isKindOfClass:UILabel.class]) {
+        UILabel *lbl = (UILabel *)view;
+        if (!objc_getAssociatedObject(lbl, &kChatOrigLabelAlignKey)) {
+            objc_setAssociatedObject(lbl, &kChatOrigLabelAlignKey, @(lbl.textAlignment), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        lbl.textAlignment = center ? NSTextAlignmentCenter : (NSTextAlignment)[objc_getAssociatedObject(lbl, &kChatOrigLabelAlignKey) integerValue];
+        return;
+    }
+    for (UIView *sub in view.subviews) {
+        applyTextStackCentering(sub, center);
+    }
+}
+
+static CGFloat syncConversationTopBar(UIView *bar, UIView *root, XHSNativeChatStore *store) {
+    if (!bar) return 0.0;
     [store clearBacking:bar];
     hideTopBarHairlines(bar, 0);
     for (UIView *sub in bar.subviews) {
@@ -753,11 +788,11 @@ static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
 
     // 2. 顶栏标题（ConversationNavigationTitleView 内层紧凑 UIStackView）
     UIView *titleView = findDescendantWithClassFragment(bar, @"ConversationNavigationTitleView", 4);
-    if (!titleView || !viewIsShown(titleView)) return;
+    if (!titleView || !viewIsShown(titleView)) return 0.0;
     [store clearBacking:titleView];
 
     UIView *innerStack = findInnerTitleStack(titleView);
-    if (!innerStack) return;
+    if (!innerStack) return 0.0;
 
     // 找到头像容器（36x36）与文字栈（111x20）
     UIView *avatarView = nil;
@@ -784,7 +819,7 @@ static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
     resetTransformIfNeeded(textStack);
 
     CGRect naturalFrame = [bar convertRect:innerStack.bounds fromView:innerStack];
-    if (!rectIsValid(naturalFrame)) return;
+    if (!rectIsValid(naturalFrame)) return 0.0;
 
     if (mode == 0) {
         // 默认靠左：仅保证和左侧返回按钮圆圈留足间距，收紧胶囊宽度
@@ -803,6 +838,7 @@ static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
         CGFloat radius = CGRectGetHeight(plate) * 0.5;
         XHSNativeChatGlassView *glass = [store placeGlassFor:innerStack inCarrier:bar frame:plate radius:radius];
         attachTouchFeedback(innerStack, glass, NO);
+        applyTextStackCentering(textStack, NO);
         syncAvatarProxy(bar, nil, CGRectZero, NO);
     } else if (mode == 1) {
         // 并排紧凑居中：整体水平移至屏幕正中，夹在左右圆圈之间
@@ -818,6 +854,7 @@ static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
         CGFloat radius = CGRectGetHeight(plate) * 0.5;
         XHSNativeChatGlassView *glass = [store placeGlassFor:innerStack inCarrier:bar frame:plate radius:radius];
         attachTouchFeedback(innerStack, glass, NO);
+        applyTextStackCentering(textStack, NO);
         syncAvatarProxy(bar, nil, CGRectZero, NO);
     } else if (avatarView && textStack) {
         // 叠放居中（DYKiller / iMessage 风格）：大头像主角在上居中，可读昵称胶囊紧贴在下
@@ -837,20 +874,24 @@ static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
             CGAffineTransformMakeTranslation(avDx, avDy)
         );
 
+        applyTextStackCentering(textStack, YES);
+
         CGFloat txScale = 0.96;
+        CGFloat pillH = MAX(26.0, CGRectGetHeight(txNat) * txScale + 10.0);
+        CGFloat pillCenterY = barMidY + 18.0 + MAX(0.0, (pillH - 26.0) * 0.35);
+
         CGFloat txDx = barMidX - CGRectGetMidX(txNat);
-        CGFloat txDy = (barMidY + 18.0) - CGRectGetMidY(txNat);
+        CGFloat txDy = pillCenterY - CGRectGetMidY(txNat);
         textStack.transform = CGAffineTransformConcat(
             CGAffineTransformMakeScale(txScale, txScale),
             CGAffineTransformMakeTranslation(txDx, txDy)
         );
 
         CGFloat pillW = MIN(MAX(CGRectGetWidth(txNat) * txScale + 22.0, 80.0), safeRight - safeLeft);
-        CGFloat pillH = 26.0;
         CGRect plate = CGRectMake(barMidX - pillW * 0.5,
-                                  (barMidY + 18.0) - pillH * 0.5,
+                                  pillCenterY - pillH * 0.5,
                                   pillW, pillH);
-        XHSNativeChatGlassView *glass = [store placeGlassFor:innerStack inCarrier:bar frame:plate radius:pillH * 0.5];
+        XHSNativeChatGlassView *glass = [store placeGlassFor:innerStack inCarrier:bar frame:plate radius:MIN(pillH * 0.5, 22.0)];
         attachTouchFeedback(textStack, glass, NO);
 
         CGFloat avSizeW = CGRectGetWidth(avNat) * avScale;
@@ -859,8 +900,13 @@ static void syncConversationTopBar(UIView *bar, XHSNativeChatStore *store) {
                                            (barMidY - 14.0) - avSizeH * 0.5,
                                            avSizeW, avSizeH);
         syncAvatarProxy(bar, avatarView, visibleAvFrame, YES);
+
+        if (root) {
+            return [bar convertPoint:CGPointMake(0.0, CGRectGetMaxY(plate)) toView:root].y;
+        }
     }
     (void)kChatOrigTransformKey;
+    return 0.0;
 }
 
 #pragma mark - P1 底部快捷表情条 & 输入栏
@@ -1039,11 +1085,12 @@ static UIView *directChildContaining(UIView *view, UIView *root) {
 }
 
 static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
-                              UIView *blurView, UIView *topBar,
+                              UIView *blurView, UIView *pinView, UIView *topBar,
                               UIView *quickBar, UIView *inputBar) {
     if (!root) return;
     UIView *previewChild = directChildContaining(preview, root);
     UIView *listChild = directChildContaining(table, root);
+    UIView *pinChild = directChildContaining(pinView, root);
     UIView *topChild = directChildContaining(topBar, root);
     UIView *quickChild = directChildContaining(quickBar, root);
     UIView *inputChild = directChildContaining(inputBar, root);
@@ -1066,12 +1113,11 @@ static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
                 [root insertSubview:blurView aboveSubview:listChild];
             }
         }
-        NSArray<UIView *> *chromes = @[];
-        NSMutableArray<UIView *> *tmp = [NSMutableArray array];
-        if (topChild && topChild != listChild) [tmp addObject:topChild];
-        if (quickChild && quickChild != listChild && ![tmp containsObject:quickChild]) [tmp addObject:quickChild];
-        if (inputChild && inputChild != listChild && ![tmp containsObject:inputChild]) [tmp addObject:inputChild];
-        chromes = tmp;
+        NSMutableArray<UIView *> *chromes = [NSMutableArray array];
+        if (pinChild && pinChild != listChild && pinChild != topChild) [chromes addObject:pinChild];
+        if (topChild && topChild != listChild && ![chromes containsObject:topChild]) [chromes addObject:topChild];
+        if (quickChild && quickChild != listChild && ![chromes containsObject:quickChild]) [chromes addObject:quickChild];
+        if (inputChild && inputChild != listChild && ![chromes containsObject:inputChild]) [chromes addObject:inputChild];
 
         NSUInteger floorIdx = 0;
         if (listChild) {
@@ -1086,6 +1132,14 @@ static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
             NSUInteger cIdx = [root.subviews indexOfObjectIdenticalTo:chrome];
             if (cIdx != NSNotFound && cIdx < floorIdx) {
                 [root bringSubviewToFront:chrome];
+            }
+        }
+        // 确保置顶文件条在顶栏下面
+        if (pinChild && topChild && pinChild != topChild) {
+            NSUInteger pIdx = [root.subviews indexOfObjectIdenticalTo:pinChild];
+            NSUInteger tIdx = [root.subviews indexOfObjectIdenticalTo:topChild];
+            if (pIdx != NSNotFound && tIdx != NSNotFound && tIdx < pIdx) {
+                [root bringSubviewToFront:topChild];
             }
         }
     }];
@@ -1166,7 +1220,7 @@ static void syncContentPopGesture(UIViewController *controller) {
 @end
 
 static void enforceChatZOrder(UIView *root, UIView *preview, UIView *table,
-                              UIView *blurView, UIView *topBar,
+                              UIView *blurView, UIView *pinView, UIView *topBar,
                               UIView *quickBar, UIView *inputBar);
 
 // v5.3: 已移除全局 UITableView -layoutSubviews hook，杜绝无限 layoutSubviews 死循环
@@ -1209,6 +1263,105 @@ static void installKeyboardObserver(UIViewController *controller) {
     installQuickEmojiHook();
 }
 
+static UIView *findGroupPinnedBar(UIView *root, UIView **outContainer) {
+    UIView *container = findDescendantWithClassFragment(root, @"ChatPinContainerView", 3);
+    if (!container) return nil;
+    if (outContainer) *outContainer = container;
+    hideTopBarHairlines(container, 0);
+    UIView *bar = findDescendantWithClassFragment(container, @"BarView", 3);
+    if (bar && viewIsShown(bar) && CGRectGetHeight(bar.bounds) >= 36.0 && CGRectGetHeight(bar.bounds) <= 80.0) {
+        return bar;
+    }
+    return nil;
+}
+
+static void syncGroupPinnedBar(UIView *pinBar, UIView *root, CGFloat pillBottomInRoot, XHSNativeChatStore *store) {
+    if (!pinBar || !root) return;
+    resetTransformIfNeeded(pinBar);
+    CGFloat desiredTop = (pillBottomInRoot > 0.0) ? (pillBottomInRoot + 6.0) : 0.0;
+    if (XHSNativeConfig.shared.chatTitleStyle == 2 && desiredTop > 0.0) {
+        CGFloat naturalTop = [pinBar convertPoint:CGPointZero toView:root].y;
+        if (naturalTop < desiredTop - 0.5) {
+            pinBar.transform = CGAffineTransformMakeTranslation(0.0, desiredTop - naturalTop);
+        }
+    }
+    // 把置顶条本身的白底替换成通透玻璃胶囊
+    [store clearBacking:pinBar];
+    for (UIView *sub in pinBar.subviews) {
+        if ([sub isKindOfClass:XHSNativeChatGlassView.class]) continue;
+        if (CGRectGetWidth(sub.bounds) >= CGRectGetWidth(pinBar.bounds) * 0.85 &&
+            CGRectGetHeight(sub.bounds) >= 36.0) {
+            [store clearBacking:sub];
+            CGRect f = sub.bounds;
+            CGFloat radius = MIN(CGRectGetHeight(f) * 0.5, 22.0);
+            [store placeGlassFor:sub inCarrier:sub frame:f radius:radius];
+        }
+    }
+}
+
+static UIView *findGroupBottomShortcutBar(UIView *root, UIView *inputBar, UIView *quickBar,
+                                          UIView *topBar, UIView *pinContainer, UIView *table, UIView *preview) {
+    if (!root || !inputBar || !viewIsShown(inputBar)) return nil;
+    if (quickBar && viewIsShown(quickBar)) return nil;
+    CGRect inputFrame = [root convertRect:inputBar.bounds fromView:inputBar];
+    CGFloat inputTop = CGRectGetMinY(inputFrame);
+    UIView *inputDirect = directChildContaining(inputBar, root);
+    UIView *listDirect = directChildContaining(table, root);
+    UIView *previewDirect = directChildContaining(preview, root);
+    UIView *pinDirect = directChildContaining(pinContainer, root);
+    UIView *topDirect = directChildContaining(topBar, root);
+
+    NSMutableArray<UIView *> *candidates = [NSMutableArray array];
+    for (UIView *sub in root.subviews) {
+        if (!viewIsShown(sub) || [sub isKindOfClass:XHSNativeChatGlassView.class]) continue;
+        if (sub == listDirect || sub == previewDirect || sub == pinDirect || sub == topDirect) continue;
+        if (sub == inputDirect) {
+            // 也检查 inputDirect 内部紧贴 inputBar 上方的条
+            for (UIView *inner in sub.subviews) {
+                if (!viewIsShown(inner) || inner == inputBar || [inner isKindOfClass:XHSNativeChatGlassView.class]) continue;
+                CGRect f = [root convertRect:inner.bounds fromView:inner];
+                CGFloat h = CGRectGetHeight(f);
+                if (h >= 28.0 && h <= 60.0 && CGRectGetWidth(f) >= 60.0 &&
+                    CGRectGetMaxY(f) >= inputTop - 16.0 && CGRectGetMaxY(f) <= inputTop + 8.0) {
+                    [candidates addObject:inner];
+                }
+            }
+            continue;
+        }
+        CGRect f = [root convertRect:sub.bounds fromView:sub];
+        CGFloat h = CGRectGetHeight(f);
+        if (h >= 28.0 && h <= 60.0 && CGRectGetWidth(f) >= 60.0 &&
+            CGRectGetMaxY(f) >= inputTop - 16.0 && CGRectGetMaxY(f) <= inputTop + 8.0) {
+            [candidates addObject:sub];
+        }
+    }
+    return candidates.firstObject;
+}
+
+static void syncGroupBottomShortcutBar(UIView *shortcutBar, XHSNativeChatStore *store) {
+    if (!shortcutBar || !viewIsShown(shortcutBar)) return;
+    [store clearBacking:shortcutBar];
+    // 清掉实色卡片并铺 Clear 玻璃胶囊（若整条宽则包内层小胶囊）
+    BOOL styledInner = NO;
+    for (UIView *sub in shortcutBar.subviews) {
+        if ([sub isKindOfClass:XHSNativeChatGlassView.class] || !viewIsShown(sub)) continue;
+        CGFloat h = CGRectGetHeight(sub.bounds);
+        CGFloat w = CGRectGetWidth(sub.bounds);
+        if (h >= 24.0 && h <= 46.0 && w >= 50.0 && w < CGRectGetWidth(shortcutBar.bounds) * 0.85 &&
+            colorIsVisible(sub.backgroundColor)) {
+            [store clearBacking:sub];
+            CGFloat radius = MIN(h * 0.5, 18.0);
+            [store placeGlassFor:sub inCarrier:sub frame:sub.bounds radius:radius];
+            styledInner = YES;
+        }
+    }
+    if (!styledInner) {
+        CGRect f = shortcutBar.bounds;
+        CGFloat radius = MIN(CGRectGetHeight(f) * 0.5, 18.0);
+        [store placeGlassFor:shortcutBar inCarrier:shortcutBar frame:f radius:radius];
+    }
+}
+
 + (void)syncChatController:(UIViewController *)controller {
     installQuickEmojiHook();
     if (!controller.isViewLoaded || !controller.view.window) return;
@@ -1232,19 +1385,37 @@ static void installKeyboardObserver(UIViewController *controller) {
     // 1. 清理 EmojiBackgroundPreviewView 底部固态遮挡
     clearEmojiPreviewBottomBlocker(root, store);
 
-    // 2. 定位顶栏、快捷表情条、输入条、聊天列表
+    // 2. 定位顶栏、置顶文件条、快捷表情条、群聊底部快捷条、输入条、聊天列表
+    UIView *preview = findDescendantWithClassFragment(root, @"EmojiBackgroundPreviewView", 3);
     UIView *topBar = findDescendantWithClassFragment(root, @"ConversationNavigationBar", 3);
+    UIView *pinContainer = nil;
+    UIView *pinBar = findGroupPinnedBar(root, &pinContainer);
     UIView *quickBar = findDescendantWithClassFragment(root, @"QuickOperationBarView", 4);
     UIView *inputBar = findDescendantWithClassFragment(root, @"XYPMMessageShortcutBarBaseView", 5);
     UITableView *table = nil;
     findPrimaryTableView(root, root, &table, 0);
+    UIView *groupShortcutBar = findGroupBottomShortcutBar(root, inputBar, quickBar, topBar, pinContainer, table, preview);
 
-    // 3. 列表全屏穿透（让聊天消息和表情背景真正滑过顶栏与底栏玻璃下方）
+    // 3. 顶栏三模式布局 + 独立 Clear 玻璃（先算好叠放胶囊底边，供置顶文件条避让）
+    CGFloat pillBottomInRoot = 0.0;
+    if (topBar) {
+        pillBottomInRoot = syncConversationTopBar(topBar, root, store);
+    }
+
+    // 4. 群聊置顶文件条避让 + 玻璃化
+    if (pinBar) {
+        syncGroupPinnedBar(pinBar, root, pillBottomInRoot, store);
+    }
+
+    // 5. 列表全屏穿透（让聊天消息和表情背景真正滑过顶栏与底栏玻璃下方）
     CGFloat topBarBottom = topBar ? [topBar convertPoint:CGPointMake(0.0, CGRectGetMaxY(topBar.bounds)) toView:root].y
                                   : root.safeAreaInsets.top + 56.0;
+    if (pillBottomInRoot > topBarBottom) topBarBottom = pillBottomInRoot;
     CGFloat bottomChromeTop = 0.0;
     if (quickBar && viewIsShown(quickBar)) {
         bottomChromeTop = [quickBar convertPoint:CGPointZero toView:root].y;
+    } else if (groupShortcutBar && viewIsShown(groupShortcutBar)) {
+        bottomChromeTop = [groupShortcutBar convertPoint:CGPointZero toView:root].y;
     } else if (inputBar && viewIsShown(inputBar)) {
         bottomChromeTop = [inputBar convertPoint:CGPointZero toView:root].y;
     }
@@ -1252,21 +1423,19 @@ static void installKeyboardObserver(UIViewController *controller) {
         extendChatTableViewIfNeeded(table, root, topBarBottom, bottomChromeTop);
     }
 
-    // 4. 顶部渐进模糊（拉长羽化区间到 +32pt，彻底揉掉暗色灰边）
-    CGFloat chatBlurBottom = topBarBottom + 32.0;
+    // 6. 顶部渐进模糊（拉长柔和羽化到 +44pt，消除浅色背景上的横边）
+    CGFloat chatBlurBottom = topBarBottom + 44.0;
     syncTopBlur(controller, root, topBar, table, style, chatBlurBottom, (topBar != nil && table != nil));
 
-    // 5. 顶栏三模式布局 + 独立 Clear 玻璃
-    if (topBar) {
-        syncConversationTopBar(topBar, store);
-    }
-
-    // 6. 快捷表情条独立 Clear 玻璃胶囊
+    // 7. 快捷表情条 / 群聊底部「# 体验建议」快捷条独立 Clear 玻璃胶囊
     if (quickBar) {
         syncQuickOperationBar(quickBar, store);
     }
+    if (groupShortcutBar) {
+        syncGroupBottomShortcutBar(groupShortcutBar, store);
+    }
 
-    // 7. 输入栏使用独立仓库，避免键盘动画空遍历把旧玻璃误删
+    // 8. 输入栏使用独立仓库，避免键盘动画空遍历把旧玻璃误删
     if (inputBar) {
         XHSNativeChatStore *inputStore = [XHSNativeChatStore storeForOwner:controller key:&kInputStoreKey create:YES];
         [inputStore beginWithStyle:style];
@@ -1278,10 +1447,9 @@ static void installKeyboardObserver(UIViewController *controller) {
         }
     }
 
-    // 8. 强制重排层级并绑定到受管 UITableView 上，刷新列表时也不再盖住顶栏/底栏
-    UIView *preview = findDescendantWithClassFragment(root, @"EmojiBackgroundPreviewView", 3);
+    // 9. 严格幂等重排层级：背景 -> 列表 -> 顶部模糊 -> 置顶文件条 -> 顶栏 / 快捷条 / 输入栏置顶
     XHSNativeChatTopBlur *blurObj = objc_getAssociatedObject(controller, &kChatTopBlurKey);
-    enforceChatZOrder(root, preview, table, blurObj ? blurObj.view : nil, topBar, quickBar, inputBar);
+    enforceChatZOrder(root, preview, table, blurObj ? blurObj.view : nil, pinContainer, topBar, quickBar ?: groupShortcutBar, inputBar);
 
 
     [store end];
